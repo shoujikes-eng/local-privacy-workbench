@@ -1,0 +1,21 @@
+[project]
+name = "local-privacy-workbench"
+version = "0.1.0"
+description = "Chinese-first, auditable, fully local document redaction workbench"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+dependencies = [
+  "openpyxl>=3.1,<4",
+  "python-docx>=1.1,<2",
+  "Pillow>=10,<13",
+]
+
+[project.urls]
+Homepage = "https://github.com/shoujikes-eng/local-privacy-workbench"
+Documentation = "https://github.com/shoujikes-eng/local-privacy-workbench/tree/main/docs"
+Issues = "https://github.com/shoujikes-eng/local-privacy-workbench/issues"
+Source = "https://github.com/shoujikes-eng/local-privacy-workbench"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

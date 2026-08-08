@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>隐私闸门 · 本地脱敏工作台</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></div>
+        <div><strong>隐私闸门</strong><small>LOCAL PRIVACY WORKBENCH</small></div>
+      </div>
+      <nav class="nav" aria-label="主导航">
+        <button class="nav-item active" data-view="workspace"><span>01</span>脱敏工作台</button>
+        <button class="nav-item" data-view="history"><span>02</span>任务记录</button>
+        <button class="nav-item" data-view="rules"><span>03</span>识别规则</button>
+        <button class="nav-item" data-view="security"><span>04</span>安全边界</button>
+      </nav>
+      <div class="local-seal">
+        <span class="seal-dot"></span>
+        <div><strong>本机回环运行</strong><small>无上传 · 无遥测 · 无外部 API</small></div>
+      </div>
+      <div class="sidebar-meta">v0.1.0 · Apache-2.0</div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div><p class="eyebrow">通用本地数据安全工具</p><h1 id="pageTitle">脱敏工作台</h1></div>
+        <div class="runtime-badge"><i></i><span id="runtimeText">正在确认本地运行环境…</span></div>
+      </header>
+
+      <section class="view active" id="view-workspace">
+        <div class="stats-grid" id="statsGrid"></div>
+        <section class="upload-card" id="dropZone">
+          <input id="fileInput" type="file" multiple accept=".txt,.md,.csv,.json,.xml,.html,.log,.xlsx,.xlsm,.docx,.pdf,.jpg,.jpeg,.png,.webp,.heic,.tiff,.bmp">
+          <div class="upload-icon"><span></span></div>
+          <div class="upload-copy">
+            <strong>将文件放入本地扫描区</strong>
+            <p>拖入文件，或 <button id="chooseFile" type="button">选择文件</button>。原件只保存在这台电脑上。</p>
+            <small>TXT / CSV / XLSX / DOCX / PDF / 图片 · 单文件上限 40MB</small>
+          </div>
+          <div class="drop-status" id="dropStatus">等待文件</div>
+        </section>
+
+        <div class="work-grid">
+          <section class="panel task-panel">
+            <div class="panel-head"><div><p class="section-index">A / QUEUE</p><h2>本地任务</h2></div><span id="taskCount">0 份</span></div>
+            <div class="task-list" id="taskList"><div class="empty-mini">还没有脱敏任务</div></div>
+          </section>
+
+          <section class="panel review-panel" id="reviewPanel">
+            <div class="empty-review">
+              <div class="empty-grid" aria-hidden="true"></div>
+              <p>SELECT A FILE</p><h2>选择左侧任务开始人工复核</h2>
+              <span>自动识别不等于最终安全，导出前请确认每一项。</span>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <section class="view" id="view-history">
+        <section class="page-card"><p class="section-index">LOCAL AUDIT</p><h2>任务记录</h2><p class="lead">所有记录都在本地 SQLite 中；审计日志不记录敏感原文。</p><div id="historyTable"></div></section>
+      </section>
+
+      <section class="view" id="view-rules">
+        <section class="page-card"><p class="section-index">DETECTION POLICY</p><h2>默认识别规则</h2><p class="lead">优先使用可解释的中文规则与校验算法，不需要联网或调用大模型。</p><div class="rule-grid" id="ruleGrid"></div><div class="policy-note"><strong>为什么日期和金额默认不替换？</strong><p>它们常常是统计和对账的必要信息。工具会提示它们，由使用者在复核页手动勾选。</p></div></section>
+      </section>
+
+      <section class="view" id="view-security">
+        <section class="page-card"><p class="section-index">THREAT BOUNDARY</p><h2>安全边界</h2><p class="lead">这是一道在其他软件和 AI 之前的本地闸门，但不是“零风险”承诺。</p><div class="security-grid"><article><span>01</span><h3>网络隔离</h3><p>服务只绑定 127.0.0.1，前端没有 CDN、遥测和外部 API。</p></article><article><span>02</span><h3>安全副本</h3><p>PDF 和图片将遮罩烧入像素；Word 重建可见内容；Excel 清除图片、批注与元数据。</p></article><article><span>03</span><h3>人工复核</h3><p>OCR 和规则都可能漏检。导出前复核，导出后使用自动复检结果。</p></article><article><span>04</span><h3>本机仍需防护</h3><p>原文与化名映射在本机上。建议开启 FileVault、独立账户和自动锁屏。</p></article></div></section>
+      </section>
+    </main>
+  </div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="/app.js" defer></script>
+</body>
+</html>
