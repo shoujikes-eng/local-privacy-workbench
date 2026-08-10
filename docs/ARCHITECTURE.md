@@ -10,6 +10,7 @@ flowchart TD
     HTTP --> STORE["store.py 任务、存储与审计"]
     STORE --> ENGINE["privacy_engine.py 识别与导出"]
     ENGINE --> OCR["runtime/local_ocr · Apple Vision"]
+    ENGINE --> OFFICE["LibreOffice · DOC/XLS 本地转换"]
     STORE --> SQLITE["data/local_privacy.sqlite3"]
     STORE --> ORIGINALS["data/originals/"]
     ENGINE --> SANITIZED["data/sanitized/"]
@@ -29,7 +30,8 @@ flowchart TD
 - 使用 SHA-256 防止重复上传。
 - 保存原始文件、脱敏副本、扫描结果和最小化审计日志。
 - 审计日志主动剔除 `original`、`text`、`content` 和 `preview` 等字段。
-- 导出后调用引擎再扫描副本。
+- 导出完成后先登记安全副本，确保文件立即可下载。
+- 文本、表格、文档和图片调用引擎再扫描副本；PDF 采用逐页人工复核，避免整份 OCR 阻塞下载。
 
 ### `privacy_engine.py`
 
@@ -37,6 +39,7 @@ flowchart TD
 - 结构化推断：Excel 多行表头、主体列、项目标题和铺号/房号列。
 - 稳定化名：同一任务中 `(entity_type, original)` 一致。
 - 不同格式的扫描和安全导出适配器。
+- 旧版 DOC/XLS 通过独立的临时 LibreOffice 配置目录转成 DOCX/XLSX；临时转换件随任务步骤删除。
 
 ### `scripts/ocr.m`
 

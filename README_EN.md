@@ -15,12 +15,13 @@ Local Privacy Workbench is a Chinese-first, auditable document-redaction workben
 
 ## Highlights
 
-- Local processing for TXT, Markdown, CSV, JSON, XML, HTML, LOG, XLSX, XLSM, DOCX, PDF, and common image formats.
+- Local processing for TXT, Markdown, CSV, JSON, XML, HTML, LOG, XLS, XLSX, XLSM, DOC, DOCX, PDF, and common image formats.
 - Chinese identifiers and contextual entities: ID cards, phone numbers, email addresses, bank cards, accounts, unified social credit codes, passports, license plates, people, organizations, addresses, projects, document numbers, property units, secrets, and more.
 - Spreadsheet-aware detection: non-first-row headers, customer/tenant columns, dense suspected-entity columns, repeated project names, worksheet names, and exported file names.
 - Stable aliases inside each task, such as `[Person A]`-style Chinese placeholders.
 - Human review of every finding and replacement.
 - Pixel-burned image/PDF redaction, rebuilt DOCX visible content, and sanitized XLSX copies.
+- Generated PDF safe copies download immediately; visually review every page before sharing.
 - Post-export local re-scan.
 - No telemetry, CDN, cloud model, or external API at runtime; the server only binds to `127.0.0.1`.
 
@@ -30,6 +31,7 @@ Local Privacy Workbench is a Chinese-first, auditable document-redaction workben
 - Python 3.10+
 - Xcode Command Line Tools
 - Poppler for PDF processing (`brew install poppler`)
+- LibreOffice for legacy DOC/XLS conversion (`brew install --cask libreoffice`)
 
 The current OCR adapter uses Apple Vision. Windows and Linux OCR are not supported in v0.1.
 

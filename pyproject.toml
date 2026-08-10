@@ -1,6 +1,6 @@
 [project]
 name = "local-privacy-workbench"
-version = "0.1.0"
+version = "0.1.1"
 description = "Chinese-first, auditable, fully local document redaction workbench"
 readme = "README.md"
 requires-python = ">=3.10"

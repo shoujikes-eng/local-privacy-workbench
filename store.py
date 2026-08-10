@@ -241,6 +241,47 @@ class PrivacyStore:
             raise ValueError("原文件路径无效")
         output = export_file(source, EXPORT_DIR, task_id, task["scan"])
 
+        # Register the completed file before any optional verification. A
+        # multi-page PDF can take several minutes to OCR again; the safe copy
+        # must remain downloadable even if that secondary pass is interrupted.
+        pending_verification = {
+            "checked": False,
+            "remaining_count": None,
+            "summary": {},
+            "warning": "安全副本已生成，等待本地复检。",
+            "checked_at": None,
+        }
+        with self.connect() as db:
+            db.execute(
+                "UPDATE privacy_tasks SET output_name = ?, verification_json = ?, status = ?, updated_at = ? WHERE id = ?",
+                (output.name, json_dumps(pending_verification), "需再次检查", now_iso(), task_id),
+            )
+
+        # PDF safe copies are page images with the selected masks burned into
+        # pixels. Running the same full-document OCR again would block the HTTP
+        # response and previously left the UI without a download link. Return
+        # the file immediately and require a visual review instead.
+        if task.get("scan", {}).get("kind") == "pdf":
+            verification = {
+                "checked": False,
+                "manual_review_required": True,
+                "remaining_count": None,
+                "summary": {},
+                "warning": "PDF安全副本已生成并可下载；请人工逐页检查遮盖范围与漏检项。",
+                "checked_at": now_iso(),
+            }
+            with self.connect() as db:
+                db.execute(
+                    "UPDATE privacy_tasks SET verification_json = ?, status = ?, updated_at = ? WHERE id = ?",
+                    (json_dumps(verification), "需再次检查", now_iso(), task_id),
+                )
+            self.audit(
+                task_id,
+                "export_pdf_manual_verify",
+                {"output_sha256": hashlib.sha256(output.read_bytes()).hexdigest(), **verification},
+            )
+            return self.get_task(task_id)  # type: ignore[return-value]
+
         verification: dict[str, Any]
         try:
             verification_scan = scan_file(output)

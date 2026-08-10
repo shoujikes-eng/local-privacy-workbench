@@ -27,4 +27,8 @@ if ! command -v pdftoppm >/dev/null 2>&1; then
   echo "提示：如需处理 PDF，请另行安装 Poppler：brew install poppler"
 fi
 
+if ! command -v soffice >/dev/null 2>&1 && [[ ! -x "/Applications/LibreOffice.app/Contents/MacOS/soffice" ]]; then
+  echo "提示：如需处理旧版 DOC/XLS，请另行安装 LibreOffice：brew install --cask libreoffice"
+fi
+
 echo "安装完成。运行 ./run.command，然后打开 http://127.0.0.1:4180"
