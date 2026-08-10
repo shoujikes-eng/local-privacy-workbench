@@ -3,15 +3,19 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from openpyxl import Workbook, load_workbook
 
 from privacy_engine import (
+    _find_pdftoppm,
+    _find_soffice,
     _redact_raster,
     apply_findings,
     assign_replacements,
     detect_text,
     export_file,
+    scan_image,
     scan_file,
     valid_cn_id,
     valid_luhn,
@@ -53,8 +57,53 @@ class DetectorTests(unittest.TestCase):
             self.assertNotIn(value, redacted)
         self.assertIn("￥12,345.67", redacted)
 
+    def test_receipt_ocr_context(self) -> None:
+        receipt_text = "\n".join(
+            [
+                "富誉华庭1",
+                "今收到点沛虹郑景中",
+                "在地味乌盐军和021号车位款",
+                "Ne 0003465",
+            ]
+        )
+        findings = detect_text(receipt_text)
+        types = {item["entity_type"] for item in findings}
+        self.assertTrue({"PROJECT", "PERSON", "PROPERTY_UNIT", "DOCUMENT_NUMBER"}.issubset(types))
+
+    def test_contract_location_and_split_landline(self) -> None:
+        text = "本合同订立地点：广东省汕头市澄海区\n话：0754-85339888\n帐号：44001650101050418669"
+        findings = detect_text(text)
+        values = {(item["entity_type"], item["original"]) for item in findings}
+        self.assertIn(("ADDRESS", "广东省汕头市澄海区"), values)
+        self.assertIn(("LANDLINE", "0754-85339888"), values)
+        self.assertIn(("BANK_ACCOUNT", "44001650101050418669"), values)
+
 
 class FileTests(unittest.TestCase):
+    def test_pdftoppm_can_be_configured_outside_shell_path(self) -> None:
+        import os
+
+        with tempfile.TemporaryDirectory() as raw:
+            executable = Path(raw) / "pdftoppm"
+            executable.write_text("synthetic", encoding="utf-8")
+            executable.chmod(0o755)
+            with patch.dict(os.environ, {"LPW_PDFTOPPM": str(executable)}), patch(
+                "privacy_engine.shutil.which", return_value=None
+            ):
+                self.assertEqual(_find_pdftoppm(), str(executable))
+
+    def test_soffice_can_be_configured_outside_shell_path(self) -> None:
+        import os
+
+        with tempfile.TemporaryDirectory() as raw:
+            executable = Path(raw) / "soffice"
+            executable.write_text("synthetic", encoding="utf-8")
+            executable.chmod(0o755)
+            with patch.dict(os.environ, {"LPW_SOFFICE": str(executable)}), patch(
+                "privacy_engine.shutil.which", return_value=None
+            ):
+                self.assertEqual(_find_soffice(), str(executable))
+
     def test_text_export_and_rescan(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
@@ -103,6 +152,55 @@ class FileTests(unittest.TestCase):
             self.assertNotEqual(result.active["B2"].value, "11010519491231002X")
             self.assertIsNone(result.active["D2"].comment)
             self.assertEqual(result.properties.creator, "Local Privacy Workbench")
+
+    def test_legacy_xls_uses_xlsx_rules_and_exports_xlsx(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            source = root / "contacts.xls"
+            source.write_bytes(b"synthetic legacy placeholder")
+            converted = root / "contacts.xlsx"
+            workbook = Workbook()
+            workbook.active.append(["姓名", "电话"])
+            workbook.active.append(["李四", "13800138000"])
+            workbook.save(converted)
+
+            with patch("privacy_engine._convert_legacy_office", return_value=converted):
+                scan = scan_file(source)
+                self.assertEqual(scan["kind"], "xls")
+                self.assertEqual(scan["metadata"]["working_format"], "XLSX")
+                output = export_file(source, root, "legacy-xls", scan)
+
+            self.assertEqual(output.suffix, ".xlsx")
+            result = load_workbook(output)
+            self.assertEqual(result.active["A2"].value, "[人员A]")
+            self.assertNotEqual(result.active["B2"].value, "13800138000")
+            remaining = [item for item in scan_file(output)["findings"] if item["enabled"]]
+            self.assertEqual(remaining, [])
+
+    def test_legacy_doc_uses_docx_rules_and_exports_docx(self) -> None:
+        from docx import Document
+
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            source = root / "contract.doc"
+            source.write_bytes(b"synthetic legacy placeholder")
+            converted = root / "contract.docx"
+            document = Document()
+            document.add_paragraph("联系人：张三，电话：0754-85339888")
+            document.save(converted)
+
+            with patch("privacy_engine._convert_legacy_office", return_value=converted):
+                scan = scan_file(source)
+                self.assertEqual(scan["kind"], "doc")
+                self.assertEqual(scan["metadata"]["working_format"], "DOCX")
+                output = export_file(source, root, "legacy-doc", scan)
+
+            self.assertEqual(output.suffix, ".docx")
+            result = Document(output)
+            text = "\n".join(paragraph.text for paragraph in result.paragraphs)
+            self.assertNotIn("张三", text)
+            self.assertNotIn("0754-85339888", text)
+            self.assertEqual(result.styles["Normal"]._element.rPr.rFonts.get("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}eastAsia"), "STHeiti")
 
     def test_xlsx_infers_dense_unheaded_entity_column(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
@@ -163,6 +261,56 @@ class FileTests(unittest.TestCase):
             result = Image.open(output).convert("RGB")
             self.assertLess(sum(result.getpixel((25, 45))), 150)
             self.assertEqual(result.getpixel((190, 90)), (255, 255, 255))
+
+    def test_jpeg_export_has_matching_extension_and_content(self) -> None:
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            source = root / "receipt.jpg"
+            Image.new("RGB", (200, 100), "white").save(source, format="JPEG")
+            scan = {"kind": "image", "findings": []}
+            output = export_file(source, root, "receipt", scan)
+            self.assertEqual(output.suffix, ".jpg")
+            with Image.open(output) as result:
+                self.assertEqual(result.format, "JPEG")
+
+    def test_receipt_surfaces_detached_names_and_stamp_fragments(self) -> None:
+        lines = [
+            {"text": "收款收據", "confidence": 1, "bbox": {"x": .7, "y": .4, "width": .1, "height": .2}},
+            {"text": "會計：", "confidence": 1, "bbox": {"x": .1, "y": .7, "width": .1, "height": .1}},
+            {"text": "陈英娟", "confidence": .8, "bbox": {"x": .1, "y": .6, "width": .1, "height": .1}},
+            {"text": "汕头", "confidence": .5, "bbox": {"x": .2, "y": .5, "width": .1, "height": .1}},
+            {"text": "开发有限公司", "confidence": .5, "bbox": {"x": .2, "y": .4, "width": .1, "height": .1}},
+            {"text": "陈燕燕", "confidence": .8, "bbox": {"x": .1, "y": .3, "width": .1, "height": .1}},
+        ]
+        with patch("privacy_engine.run_vision_ocr", return_value=lines):
+            result = scan_image(Path("synthetic-receipt.jpg"))
+
+        suspected = {
+            item["original"]
+            for item in result["findings"]
+            if item["entity_type"] == "SUSPECTED_ENTITY"
+        }
+        self.assertEqual(suspected, {"陈英娟", "汕头", "陈燕燕"})
+        self.assertFalse(any(item["original"] == "會計" for item in result["findings"]))
+        self.assertTrue(all(item["enabled"] for item in result["findings"] if item["original"] in suspected))
+
+    def test_contract_signature_page_adds_complete_seal_regions(self) -> None:
+        lines = [
+            {"text": "发包人承包人约定本合同自双方签字盖章于当日生效。", "confidence": 1, "bbox": {"x": .2, "y": .64, "width": .5, "height": .02}},
+            {"text": "发包人：测试房地产开发有限公司", "confidence": 1, "bbox": {"x": .2, "y": .58, "width": .25, "height": .02}},
+            {"text": "承包人：测试建筑有限公司", "confidence": 1, "bbox": {"x": .55, "y": .58, "width": .25, "height": .02}},
+            {"text": "法定代表人：", "confidence": 1, "bbox": {"x": .17, "y": .47, "width": .09, "height": .02}},
+            {"text": "法定代表人：", "confidence": 1, "bbox": {"x": .54, "y": .47, "width": .09, "height": .02}},
+        ]
+        with patch("privacy_engine.run_vision_ocr", return_value=lines):
+            result = scan_image(Path("synthetic-contract-page.png"), location_prefix="page:3")
+
+        seals = [item for item in result["findings"] if item["entity_type"] == "SEAL"]
+        self.assertEqual(len(seals), 4)
+        self.assertTrue(all(item["enabled"] for item in seals))
+        self.assertTrue(all(float(item["bbox"]["height"]) >= 0.12 for item in seals))
 
 
 if __name__ == "__main__":

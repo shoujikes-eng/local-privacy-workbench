@@ -28,7 +28,7 @@ flowchart LR
 
 ## 核心能力
 
-- **多格式本地处理**：TXT、Markdown、CSV、JSON、XML、HTML、LOG、XLSX、XLSM、DOCX、PDF 和常见图片。
+- **多格式本地处理**：TXT、Markdown、CSV、JSON、XML、HTML、LOG、XLS、XLSX、XLSM、DOC、DOCX、PDF 和常见图片。
 - **中文敏感信识别**：身份证、手机号、座机、邮箱、银行卡、账号、企业代码、护照、车牌、姓名、机构、地址、项目、单号、密钥等。
 - **Excel 语义扫描**：识别非首行表头、姓名/租户/客户列、铺号/房号/车位号、高密度疑似主体列、项目名、工作表页签和文件名。
 - **稳定化名**：同一任务中的相同原文使用同一替代值，例如 `[人员A]`、`[主体A]`。
@@ -43,6 +43,7 @@ flowchart LR
 - Python 3.10+
 - Xcode Command Line Tools（编译 Apple Vision OCR）
 - Poppler（仅 PDF 转换需要）
+- LibreOffice（仅旧版 DOC/XLS 本地转换需要）
 
 > 当前扫描件 OCR 使用 macOS Apple Vision，Windows/Linux 尚未支持。文本、XLSX 和 DOCX 引擎的代码是跨平台的，但 v0.1 的完整运行路径仅在 macOS 上验证。
 
@@ -61,6 +62,12 @@ cd local-privacy-workbench
 brew install poppler
 ```
 
+如需处理旧版 Word/Excel：
+
+```bash
+brew install --cask libreoffice
+```
+
 然后打开 [http://127.0.0.1:4180](http://127.0.0.1:4180)。
 
 也可手动安装：
@@ -77,8 +84,10 @@ LPW_PYTHON="$PWD/.venv/bin/python" ./run.command
 1. 拖入文件，等待本地扫描。
 2. 复核命中类型、原文、替换值和置信度。
 3. 对疑似项逐条确认；日期和金额默认只提示、不替换。
-4. 生成安全副本，检查导出后复检结果。
+4. 生成安全副本，检查导出后复检结果；PDF 会在生成后立即下载。
 5. 人工打开副本做最终检查，再交给外部系统。
+
+> PDF 会被重建为页面图像并将遮罩烧入像素。为避免大文件被第二次整份 OCR 阻塞，PDF 下载后不自动执行完整复检，必须人工逐页检查。
 
 ## 数据与网络边界
 
@@ -98,6 +107,8 @@ LPW_PYTHON="$PWD/.venv/bin/python" ./run.command
 | `LPW_HOST` | `127.0.0.1` | 只允许回环地址；非回环地址会拒绝启动 |
 | `LPW_DATA_DIR` | `./data` | 原文、副本和 SQLite 的本地位置 |
 | `LPW_PYTHON` | 自动检测 | 指定 Python 解释器 |
+| `LPW_PDFTOPPM` | 自动检测 | 指定 Poppler 的 `pdftoppm` 可执行文件 |
+| `LPW_SOFFICE` | 自动检测 | 指定 LibreOffice 的 `soffice` 可执行文件（DOC/XLS 转换） |
 
 ## 文档
 

@@ -10,3 +10,8 @@
 - [doc_redaction](https://github.com/seanpedrick-case/doc_redaction) — AGPL-3.0，用于产品功能对照；本项目不复制其代码。
 
 若后续引入上述任何代码或模型权重，必须在发行前增加对应的版权文件、模型卡、来源和许可证。
+
+## 可选的外部系统工具
+
+- [LibreOffice](https://www.libreoffice.org/) 用于在本机将旧版 DOC/XLS 转为 DOCX/XLSX。项目只调用用户本机安装的 `soffice`，不分发 LibreOffice 二进制文件。
+- [Poppler](https://poppler.freedesktop.org/) 用于在本机渲染 PDF 页面。项目只调用用户本机安装的 `pdftoppm`，不分发 Poppler 二进制文件。

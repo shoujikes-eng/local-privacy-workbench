@@ -3,6 +3,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -35,6 +36,7 @@ ENTITY_LABELS = {
     "SUSPECTED_ENTITY": "疑似姓名或机构",
     "SHEET_NAME": "工作表页签",
     "FILE_NAME": "文件名称",
+    "SEAL": "印章或签章",
     "DOCUMENT_NUMBER": "业务单号",
     "SECRET": "密码或密钥",
     "DATE": "日期",
@@ -62,6 +64,7 @@ REPLACEMENT_PREFIX = {
     "SUSPECTED_ENTITY": "主体",
     "SHEET_NAME": "页签",
     "FILE_NAME": "文件",
+    "SEAL": "印章",
     "DOCUMENT_NUMBER": "单号",
     "SECRET": "密钥",
     "DATE": "日期",
@@ -195,6 +198,14 @@ DETECTORS = [
         "value",
     ),
     Detector(
+        "LANDLINE",
+        re.compile(r"(?<!\d)(?P<value>0\d{2,3}[-\s]\d{7,8}(?:[-转]\d{1,6})?)(?!\d)"),
+        0.96,
+        26,
+        "value",
+        detector="固定号码结构规则",
+    ),
+    Detector(
         "SECRET",
         re.compile(r"(?:密码|口令|Password|API[ _-]?Key|Secret|Token)\s*[：:=#]*\s*(?P<value>[^\s,，;；]{4,128})", re.I),
         0.97,
@@ -206,7 +217,7 @@ DETECTORS = [
         re.compile(
             r"(?:订单号|单据号|单号|合同编号|合同号|协议编号|收据编号|收据号|发票号码|发票号|"
             r"票据号码|凭证号|流水号|交易号|业务编号|客户编号|项目编号|租赁编号|快递单号|运单号|"
-            r"房号|车位号|No\.)\s*[：:#-]*\s*(?P<value>[A-Z0-9][A-Z0-9_.\-/]{2,48})",
+            r"房号|车位号|N[o0eº°]\.?)\s*[：:#-]*\s*(?P<value>[A-Z0-9][A-Z0-9_.\-/]{2,48})",
             re.I,
         ),
         0.95,
@@ -221,6 +232,14 @@ DETECTORS = [
         "value",
     ),
     Detector(
+        "BANK_ACCOUNT",
+        re.compile(r"(?<!\d)(?P<value>\d{12,24})(?!\d)"),
+        0.84,
+        33,
+        "value",
+        detector="长数字账号高召回规则",
+    ),
+    Detector(
         "COMPANY",
         re.compile(r"(?P<value>[\u4e00-\u9fffA-Z0-9（）()·&]{2,48}(?:有限责任公司|股份有限公司|有限公司|集团有限公司|集团|公司))", re.I),
         0.88,
@@ -230,16 +249,24 @@ DETECTORS = [
     ),
     Detector(
         "PERSON",
-        re.compile(r"(?:姓名|联系人|经办人|收款人|付款人|客户|承租人|出租人|法定代表人|负责人|签字人|签章人)\s*[：:]*\s*(?P<value>[\u4e00-\u9fff·]{2,6})"),
+        re.compile(r"(?:今收到|收到|姓名|联系人|经办人|收款人|付款人|客户|承租人|出租人|法定代表人|负责人|签字人|签章人)\s*[：:]*\s*(?P<value>[\u4e00-\u9fff·]{2,12})"),
         0.87,
         42,
         "value",
         detector="中文上下文规则",
     ),
     Detector(
+        "PROPERTY_UNIT",
+        re.compile(r"(?P<value>[A-Z0-9一二三四五六七八九十百千栋幢座区\-]{1,16}号?(?:车位|商铺|铺位|房间|房|室))(?![A-Z0-9])", re.I),
+        0.88,
+        43,
+        "value",
+        detector="房产单元结构规则",
+    ),
+    Detector(
         "ADDRESS",
         re.compile(
-            r"(?:联系地址|开户地址|注册地址|项目地址|地址|住址)"
+            r"(?:合同订立地点|订立地点|联系地址|开户地址|注册地址|项目地址|地址|住址|地点)"
             r"\s*[：:]*\s*(?![：:\s]*\[)(?P<value>[^\n,，;；]{6,90})"
         ),
         0.84,
@@ -254,6 +281,14 @@ DETECTORS = [
         46,
         "value",
         detector="业务上下文规则",
+    ),
+    Detector(
+        "PROJECT",
+        re.compile(r"(?<![\u4e00-\u9fffA-Z0-9])(?P<value>[\u4e00-\u9fff]{2,20}(?:小区|花园|华庭|广场|大厦|中心|园区|商场|公寓|社区|苑|城)\d*)(?![\u4e00-\u9fffA-Z0-9])", re.I),
+        0.82,
+        47,
+        "value",
+        detector="中文项目后缀规则",
     ),
     Detector(
         "DATE",
@@ -560,6 +595,102 @@ def scan_image(path: Path, *, location_prefix: str = "image") -> dict[str, Any]:
             "line_index": index,
         }
         findings.extend(detect_text(text, location=f"{location_prefix}:line:{index}", extra=extra))
+
+    # Receipts commonly contain short handwritten names and company-stamp text
+    # that Vision returns as detached fragments.  They have no nearby field
+    # label, so the general context rules cannot classify them.  In a confirmed
+    # receipt, surface these unmatched short Chinese fragments as reviewable,
+    # enabled suspected entities.  This favors privacy recall while keeping
+    # obvious form labels out of the findings list.
+    preview_text = "\n".join(preview_lines)
+    compact_preview = re.sub(r"\s+", "", preview_text)
+    is_receipt = any(marker in compact_preview for marker in ("收款收据", "收款收據")) or (
+        "今收到" in compact_preview and "收款人" in compact_preview
+    )
+    if is_receipt:
+        receipt_labels = {
+            "会计", "會計", "单位盖", "單位蓋", "单位盖章", "單位蓋章",
+            "人民币", "人民幣", "收款收据", "收款收據", "收款人",
+            "经收人盖章", "經收人蓋章", "财务专用章", "財務專用章",
+            "财务专用草", "零元零角",
+        }
+        occupied_locations = {str(item.get("location")) for item in findings}
+        for index, line in enumerate(lines):
+            location = f"{location_prefix}:line:{index}"
+            text = re.sub(r"\s+", "", str(line.get("text", ""))).strip("：:，,。.")
+            if location in occupied_locations or text in receipt_labels:
+                continue
+            if not re.fullmatch(r"[\u4e00-\u9fff·]{2,6}", text):
+                continue
+            finding = make_whole_value_finding(
+                text,
+                "SUSPECTED_ENTITY",
+                location,
+                detector="收据短文本高召回（请复核）",
+                confidence=0.68,
+            )
+            finding.update(
+                {
+                    "bbox": line.get("bbox", {}),
+                    "ocr_confidence": round(float(line.get("confidence", 0)), 4),
+                    "line_index": index,
+                }
+            )
+            findings.append(finding)
+
+    # Contract signature pages need region-level redaction. OCR often sees the
+    # company name printed through a round seal, but a text-line mask leaves the
+    # rest of the stamp visible. Representative name seals may be recognized as
+    # isolated single characters. Use stable layout anchors on confirmed
+    # signature pages to expose complete seal regions for review and masking.
+    is_signature_page = "签字盖章" in compact_preview and "法定代表人" in compact_preview
+    if is_signature_page:
+        seal_index = 0
+
+        def add_seal_finding(original: str, location: str, bbox: dict[str, float], detector: str) -> None:
+            nonlocal seal_index
+            seal_index += 1
+            finding = make_whole_value_finding(
+                original,
+                "SEAL",
+                location,
+                detector=detector,
+                confidence=0.9,
+            )
+            finding.update({"bbox": bbox, "ocr_confidence": 0.0, "line_index": 10_000 + seal_index})
+            findings.append(finding)
+
+        for finding in list(findings):
+            if finding.get("entity_type") != "COMPANY" or not finding.get("bbox"):
+                continue
+            bbox = finding["bbox"]
+            y = float(bbox.get("y", 0))
+            if not 0.52 <= y <= 0.66:
+                continue
+            x = max(0.0, float(bbox.get("x", 0)) - 0.01)
+            seal_y = max(0.0, y - 0.08)
+            width = min(1.0 - x, float(bbox.get("width", 0)) + 0.02)
+            height = min(1.0 - seal_y, 0.18)
+            add_seal_finding(
+                "公司公章",
+                f"{location_prefix}:seal:company:{seal_index + 1}",
+                {"x": x, "y": seal_y, "width": width, "height": height},
+                "合同签章页公司公章区域",
+            )
+
+        for index, line in enumerate(lines):
+            text = re.sub(r"\s+", "", str(line.get("text", "")))
+            if "法定代表人" not in text:
+                continue
+            bbox = line.get("bbox", {})
+            x = min(0.9, float(bbox.get("x", 0)) + float(bbox.get("width", 0)) + 0.02)
+            y = max(0.0, float(bbox.get("y", 0)) - 0.07)
+            add_seal_finding(
+                "法定代表人印章",
+                f"{location_prefix}:seal:representative:{index}",
+                {"x": x, "y": y, "width": min(0.12, 1.0 - x), "height": min(0.12, 1.0 - y)},
+                "合同签章页法定代表人印章区域",
+            )
     return {
         "kind": "image",
         "findings": assign_replacements(findings),
@@ -569,10 +700,90 @@ def scan_image(path: Path, *, location_prefix: str = "image") -> dict[str, Any]:
     }
 
 
-def _render_pdf(path: Path, output_dir: Path) -> list[Path]:
-    executable = shutil.which("pdftoppm")
+def _find_pdftoppm() -> str | None:
+    configured = os.environ.get("LPW_PDFTOPPM", "").strip()
+    candidates = [
+        Path(configured).expanduser() if configured else None,
+        Path("/opt/homebrew/bin/pdftoppm"),
+        Path("/usr/local/bin/pdftoppm"),
+        Path.home() / ".cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override/pdftoppm",
+    ]
+    discovered = shutil.which("pdftoppm")
+    if discovered:
+        candidates.insert(0, Path(discovered))
+    for candidate in candidates:
+        if candidate and candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    return None
+
+
+def _find_soffice() -> str | None:
+    """Find a local LibreOffice command, including the bundled Codex runtime."""
+    configured = os.environ.get("LPW_SOFFICE", "").strip()
+    candidates = [
+        Path(configured).expanduser() if configured else None,
+        Path("/Applications/LibreOffice.app/Contents/MacOS/soffice"),
+        Path("/Applications/LibreOfficeDev.app/Contents/MacOS/soffice"),
+        Path("/opt/homebrew/bin/soffice"),
+        Path("/usr/local/bin/soffice"),
+        Path.home() / ".cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override/soffice",
+    ]
+    discovered = shutil.which("soffice") or shutil.which("libreoffice")
+    if discovered:
+        candidates.insert(0, Path(discovered))
+    for candidate in candidates:
+        if candidate and candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    return None
+
+
+def _convert_legacy_office(path: Path, output_dir: Path, target_suffix: str) -> Path:
+    """Convert a legacy Office file to a macro-free OOXML working copy locally."""
+    executable = _find_soffice()
     if not executable:
-        raise RuntimeError("处理PDF需要本机安装Poppler（pdftoppm）")
+        raise RuntimeError(
+            "处理DOC/XLS需要本机安装LibreOffice，或设置LPW_SOFFICE指向soffice可执行文件"
+        )
+    filters = {
+        ".docx": "docx:Office Open XML Text",
+        ".xlsx": "xlsx:Calc MS Excel 2007 XML",
+    }
+    if target_suffix not in filters:
+        raise ValueError(f"不支持的旧版Office转换目标：{target_suffix}")
+    output_dir.mkdir(parents=True, exist_ok=True)
+    profile_dir = output_dir / "libreoffice-profile"
+    profile_dir.mkdir(parents=True, exist_ok=True)
+    process = subprocess.run(
+        [
+            executable,
+            f"-env:UserInstallation={profile_dir.resolve().as_uri()}",
+            "--headless",
+            "--nologo",
+            "--nodefault",
+            "--nofirststartwizard",
+            "--norestore",
+            "--convert-to",
+            filters[target_suffix],
+            "--outdir",
+            str(output_dir),
+            str(path),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=180,
+        check=False,
+    )
+    expected = output_dir / f"{path.stem}{target_suffix}"
+    if process.returncode != 0 or not expected.is_file():
+        detail = (process.stderr or process.stdout).strip()
+        raise RuntimeError(f"旧版Office文件本地转换失败：{detail or '未生成转换文件'}")
+    return expected
+
+
+def _render_pdf(path: Path, output_dir: Path) -> list[Path]:
+    executable = _find_pdftoppm()
+    if not executable:
+        raise RuntimeError("处理PDF需要本机安装Poppler（pdftoppm），或设置LPW_PDFTOPPM")
     prefix = output_dir / "page"
     process = subprocess.run(
         [executable, "-png", "-r", "144", str(path), str(prefix)],
@@ -645,6 +856,15 @@ def _is_probable_entity_cell(text: str) -> bool:
         return False
     chinese = sum("\u4e00" <= char <= "\u9fff" for char in compact)
     return chinese >= 2 and bool(re.fullmatch(r"[\u4e00-\u9fffA-Za-z·（）()&－-]+", compact))
+
+
+def _is_generated_replacement(text: str) -> bool:
+    """Return true for aliases created by this workbench during export."""
+    compact = re.sub(r"\s+", "", text)
+    if re.fullmatch(r"工作表(?:[A-Z]|\d+)", compact):
+        return True
+    prefixes = "|".join(re.escape(value) for value in sorted(set(REPLACEMENT_PREFIX.values()), key=len, reverse=True))
+    return bool(re.fullmatch(rf"\[(?:{prefixes})(?:[A-Z]|\d+)\]", compact))
 
 
 def _infer_entity_columns(sheet: Any, semantic_columns: set[int]) -> set[int]:
@@ -791,6 +1011,7 @@ def scan_xlsx(path: Path) -> dict[str, Any]:
             normalized_sheet_name
             and normalized_sheet_name not in generic_sheet_names
             and not re.fullmatch(r"Sheet\d*", normalized_sheet_name, re.I)
+            and not _is_generated_replacement(normalized_sheet_name)
         ):
             findings.append(
                 make_whole_value_finding(
@@ -810,6 +1031,8 @@ def scan_xlsx(path: Path) -> dict[str, Any]:
                 text = str(cell.value)
                 location = f"{sheet.title}!{cell.coordinate}"
                 row_values.append(text)
+                if _is_generated_replacement(text):
+                    continue
                 nearest_header: tuple[int, str, str] | None = None
                 for candidate in headers_by_column.get(cell.column, []):
                     if candidate[0] < row_index and row_index - candidate[0] <= 200:
@@ -879,14 +1102,32 @@ def scan_file(path: Path, *, display_name: str | None = None, include_filename: 
         result = scan_plain_text(path)
     elif suffix in {".xlsx", ".xlsm"}:
         result = scan_xlsx(path)
+    elif suffix == ".xls":
+        with tempfile.TemporaryDirectory(prefix="lpw_xls_scan_") as temp_dir:
+            converted = _convert_legacy_office(path, Path(temp_dir), ".xlsx")
+            result = scan_xlsx(converted)
+        result["kind"] = "xls"
+        result.setdefault("metadata", {}).update({"source_format": "XLS", "working_format": "XLSX"})
+        result.setdefault("warnings", []).append(
+            "旧版XLS已在本机转换为XLSX后扫描；安全副本将输出为XLSX，宏和嵌入对象不保留。"
+        )
     elif suffix == ".docx":
         result = scan_docx(path)
+    elif suffix == ".doc":
+        with tempfile.TemporaryDirectory(prefix="lpw_doc_scan_") as temp_dir:
+            converted = _convert_legacy_office(path, Path(temp_dir), ".docx")
+            result = scan_docx(converted)
+        result["kind"] = "doc"
+        result.setdefault("metadata", {}).update({"source_format": "DOC", "working_format": "DOCX"})
+        result.setdefault("warnings", []).append(
+            "旧版DOC已在本机转换为DOCX后扫描；安全副本将输出为DOCX，宏和嵌入对象不保留。"
+        )
     elif suffix == ".pdf":
         result = scan_pdf(path)
     elif suffix in {".jpg", ".jpeg", ".png", ".webp", ".heic", ".tiff", ".bmp"}:
         result = scan_image(path)
     else:
-        raise ValueError("当前支持 TXT/MD/CSV/JSON/XML/HTML/XLSX/XLSM/DOCX/PDF/JPG/PNG/WEBP/HEIC/TIFF/BMP")
+        raise ValueError("当前支持 TXT/MD/CSV/JSON/XML/HTML/XLS/XLSX/XLSM/DOC/DOCX/PDF/JPG/PNG/WEBP/HEIC/TIFF/BMP")
 
     candidate_name = Path(display_name or path.name).name
     stem = Path(candidate_name).stem
@@ -964,14 +1205,19 @@ def export_xlsx(path: Path, output: Path, findings: list[dict[str, Any]]) -> Non
 
 def export_docx(path: Path, output: Path, findings: list[dict[str, Any]]) -> None:
     from docx import Document
+    from docx.oxml.ns import qn
 
     source = Document(path)
     target = Document()
     target.core_properties.creator = "Local Privacy Workbench"
     target.core_properties.last_modified_by = "Local Privacy Workbench"
     target.core_properties.title = "脱敏副本"
+    for style_name in ("Normal", "Title"):
+        style = target.styles[style_name]
+        style.font.name = "STHeiti"
+        style._element.get_or_add_rPr().rFonts.set(qn("w:eastAsia"), "STHeiti")
     grouped = _findings_by_location(findings)
-    first = target.paragraphs[0]
+    first = target.add_paragraph()
     first.text = "本地脱敏副本"
     first.style = target.styles["Title"]
     for index, paragraph in enumerate(source.paragraphs):
@@ -1024,7 +1270,10 @@ def _redact_raster(source: Path, output: Path, findings: list[dict[str, Any]]) -
         except TypeError:
             font = ImageFont.load_default()
         draw.text((x1 + 4, y1 + 2), label, fill=(255, 255, 255), font=font)
-    image.save(output, format="PNG", optimize=True)
+    if output.suffix.lower() in {".jpg", ".jpeg"}:
+        image.save(output, format="JPEG", quality=92, optimize=True)
+    else:
+        image.save(output, format="PNG", optimize=True)
 
 
 def export_image(path: Path, output: Path, findings: list[dict[str, Any]]) -> None:
@@ -1060,11 +1309,22 @@ def export_file(path: Path, output_dir: Path, task_id: str, scan: dict[str, Any]
     elif scan["kind"] == "xlsx":
         output = output_dir / f"sanitized_{task_id}.xlsx"
         export_xlsx(path, output, findings)
+    elif scan["kind"] == "xls":
+        output = output_dir / f"sanitized_{task_id}.xlsx"
+        with tempfile.TemporaryDirectory(prefix="lpw_xls_export_") as temp_dir:
+            converted = _convert_legacy_office(path, Path(temp_dir), ".xlsx")
+            export_xlsx(converted, output, findings)
     elif scan["kind"] == "docx":
         output = output_dir / f"sanitized_{task_id}.docx"
         export_docx(path, output, findings)
+    elif scan["kind"] == "doc":
+        output = output_dir / f"sanitized_{task_id}.docx"
+        with tempfile.TemporaryDirectory(prefix="lpw_doc_export_") as temp_dir:
+            converted = _convert_legacy_office(path, Path(temp_dir), ".docx")
+            export_docx(converted, output, findings)
     elif scan["kind"] == "image":
-        output = output_dir / f"sanitized_{task_id}.png"
+        image_suffix = ".jpg" if suffix in {".jpg", ".jpeg"} else ".png"
+        output = output_dir / f"sanitized_{task_id}{image_suffix}"
         export_image(path, output, findings)
     elif scan["kind"] == "pdf":
         output = output_dir / f"sanitized_{task_id}.pdf"

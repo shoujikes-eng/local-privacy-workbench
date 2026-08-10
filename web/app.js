@@ -5,7 +5,7 @@ const labels = {
   PLATE_NUMBER: '车牌号码', PERSON: '人员姓名', COMPANY: '公司机构', ADDRESS: '详细地址', PROJECT: '项目名称',
   DOCUMENT_NUMBER: '业务单号', SECRET: '密码或密钥', DATE: '日期', AMOUNT: '金额'
 };
-const supported = ['txt','md','csv','json','xml','html','log','xlsx','xlsm','docx','pdf','jpg','jpeg','png','webp','heic','tiff','bmp'];
+const supported = ['txt','md','csv','json','xml','html','log','xls','xlsx','xlsm','doc','docx','pdf','jpg','jpeg','png','webp','heic','tiff','bmp'];
 
 const $ = selector => document.querySelector(selector);
 const escapeHtml = value => String(value ?? '').replace(/[&<>'"]/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[char]));
@@ -90,12 +90,20 @@ function renderReview() {
     <td><input class="finding-replacement" type="text" data-id="${item.id}" value="${escapeHtml(item.replacement)}" aria-label="替换值"></td>
     <td>${escapeHtml(item.location)}</td><td class="confidence">${Math.round((item.confidence || 0) * 100)}%</td>
   </tr>`).join('');
-  const verification = task.verification?.checked ? (task.verification.remaining_count === 0 ? '<span class="verification ok">✓ 导出后自动复检未发现剩余默认敏感项</span>' : `<span class="verification">复检仍发现 ${task.verification.remaining_count} 项，请再次检查</span>`) : '<span class="verification">生成副本后将自动扫描一次</span>';
+  const verification = task.verification?.checked
+    ? (task.verification.remaining_count === 0
+      ? '<span class="verification ok">✓ 导出后自动复检未发现剩余默认敏感项</span>'
+      : `<span class="verification">复检仍发现 ${task.verification.remaining_count} 项，请再次检查</span>`)
+    : task.verification?.warning
+      ? `<span class="verification">${escapeHtml(task.verification.warning)}</span>`
+      : task.scan?.kind === 'pdf'
+        ? '<span class="verification">PDF生成后会立即下载，请人工逐页复核</span>'
+        : '<span class="verification">生成副本后将自动扫描一次</span>';
   panel.innerHTML = `<div class="review-head"><div><p class="section-index">B / REVIEW</p><h2>${escapeHtml(task.filename)}</h2><p>${escapeHtml(task.scan?.kind || 'file').toUpperCase()} · ${formatSize(task.size_bytes)} · SHA-256 ${task.sha256.slice(0,12)}…</p></div><div class="review-actions"><button class="btn" id="rescanTask">重新扫描</button><a class="btn" href="${task.original_url}">下载原件</a>${task.output_url ? `<a class="btn primary" href="${task.output_url}">下载脱敏副本</a>` : ''}</div></div>
   <div class="summary-strip">${summary}</div>${warnings ? `<div class="warnings">${warnings}</div>` : ''}
   <div class="findings-toolbar"><strong>识别结果 · ${findings.length} 项</strong><button id="toggleAll" type="button">切换全部选择</button></div>
   <div class="finding-table-wrap"><table class="finding-table"><thead><tr><th>处理</th><th>类型</th><th>本地原文</th><th>脱敏替换</th><th>位置</th><th>置信</th></tr></thead><tbody>${rows || '<tr><td colspan="6" class="empty-mini">没有可复核项，仍建议手工检查原文</td></tr>'}</tbody></table></div>
-  <div class="review-footer">${verification}<div><button class="btn" id="saveReview" ${findings.length ? '' : 'disabled'}>保存复核</button> <button class="btn primary" id="exportTask">生成安全副本</button></div></div>`;
+  <div class="review-footer">${verification}<div><button class="btn" id="saveReview" ${findings.length ? '' : 'disabled'}>保存复核</button> <button class="btn primary" id="exportTask">${task.scan?.kind === 'pdf' ? '生成并下载PDF安全副本' : '生成安全副本'}</button></div></div>`;
   $('#toggleAll')?.addEventListener('click', () => { const boxes = [...document.querySelectorAll('.finding-enabled')]; const shouldCheck = boxes.some(box => !box.checked); boxes.forEach(box => box.checked = shouldCheck); });
   $('#saveReview')?.addEventListener('click', () => saveReview(task.id));
   $('#exportTask')?.addEventListener('click', () => exportTask(task.id));
@@ -112,7 +120,20 @@ async function saveReview(id, quiet = false) {
 async function exportTask(id) {
   if (state.busy) return;
   setBusy(true, '正在生成安全副本…');
-  try { if (document.querySelectorAll('.finding-enabled').length) await saveReview(id, true); await api(`/api/privacy/tasks/${id}/export`, {method:'POST', body:'{}'}); await loadData(); toast('脱敏副本已生成，并完成本地复检'); }
+  try {
+    if (document.querySelectorAll('.finding-enabled').length) await saveReview(id, true);
+    const payload = await api(`/api/privacy/tasks/${id}/export`, {method:'POST', body:'{}'});
+    await loadData();
+    if (payload.task?.output_url) {
+      const link = document.createElement('a');
+      link.href = payload.task.output_url;
+      link.download = '';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    }
+    toast(payload.task?.scan?.kind === 'pdf' ? 'PDF安全副本已生成并开始下载，请逐页检查' : '脱敏副本已生成，并完成本地复检');
+  }
   catch (error) { toast(error.message, true); } finally { setBusy(false); }
 }
 async function rescanTask(id) {

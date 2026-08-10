@@ -20,7 +20,7 @@ MAX_REQUEST_BYTES = 58 * 1024 * 1024
 
 
 class LocalPrivacyHandler(BaseHTTPRequestHandler):
-    server_version = "LocalPrivacyWorkbench/0.1"
+    server_version = "LocalPrivacyWorkbench/0.1.1"
 
     @property
     def store(self) -> PrivacyStore:
@@ -155,7 +155,8 @@ class LocalPrivacyHandler(BaseHTTPRequestHandler):
 
     @staticmethod
     def _safe_output_filename(task: dict) -> str:
-        suffix = Path(task["filename"]).suffix or ".txt"
+        original = Path(task["filename"])
+        suffix = Path(task.get("output_name") or "").suffix or original.suffix or ".txt"
         filename_finding = next(
             (
                 item
@@ -167,8 +168,55 @@ class LocalPrivacyHandler(BaseHTTPRequestHandler):
         if filename_finding and filename_finding.get("enabled"):
             replacement = str(filename_finding.get("replacement") or "文件")
             cleaned = replacement.strip().strip("[]") or "文件"
-            return f"脱敏副本_{cleaned}{suffix}"
-        return f"已脱敏_{task['filename']}"
+            category = LocalPrivacyHandler._safe_file_category(task)
+            return f"脱敏副本_{category}_{cleaned}{suffix}"
+        return f"已脱敏_{original.stem}{suffix}"
+
+    @staticmethod
+    def _safe_file_category(task: dict) -> str:
+        """Return a non-identifying document type for the download name."""
+        filename = str(task.get("filename", ""))
+        preview = str(task.get("scan", {}).get("preview", ""))[:2_000]
+        text = f"{filename}\n{preview}"
+
+        if any(keyword in filename for keyword in ("租金", "收租")) and any(
+            marker in filename for marker in ("管理", "表", "台账", "台賬", "明细", "明細", "清单", "清單")
+        ):
+            return "租金管理表"
+        if "收款收据" in text or "收款收據" in text or "收据" in text or "收據" in text:
+            return "收款收据"
+        if "发票" in text or "發票" in text:
+            return "发票"
+        if "合同" in text or "协议" in text or "協議" in text:
+            if any(keyword in text for keyword in ("工程", "施工", "承包")):
+                return "工程承包合同"
+            if any(keyword in text for keyword in ("租赁", "租賃", "出租")):
+                return "租赁合同"
+            if "采购" in text or "採購" in text:
+                return "采购合同"
+            if "劳动" in text or "勞動" in text:
+                return "劳动合同"
+            return "合同"
+        if any(keyword in text for keyword in ("租金", "收租", "租赁台账", "租賃台賬")):
+            return "租金管理表"
+        if "凭证" in text or "憑證" in text:
+            return "会计凭证"
+        if "会议" in text or "會議" in text:
+            return "会议记录"
+        if "导入" in text or "導入" in text:
+            return "导入数据"
+        if "台账" in text or "台賬" in text:
+            return "业务台账"
+
+        return {
+            "pdf": "PDF文档",
+            "image": "图片",
+            "xls": "数据表",
+            "xlsx": "数据表",
+            "doc": "文档",
+            "docx": "文档",
+            "text": "文本",
+        }.get(str(task.get("scan", {}).get("kind", "")), "文档")
 
     def _serve_static(self, path: str) -> None:
         requested = "index.html" if path in {"", "/"} else path.lstrip("/")
